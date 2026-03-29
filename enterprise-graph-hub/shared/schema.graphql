@@ -1,0 +1,189 @@
+# EnterpriseGraph Hub — GraphQL Schema
+# Single source of truth for the entire API surface
+# Mirrors Glu's "GraphQL native interface" wrapping enterprise entities
+
+# ── Scalars ──────────────────────────────────────────────────────────────────
+scalar DateTime
+scalar JSON
+
+# ── Core Entity Types ─────────────────────────────────────────────────────────
+# These are graph nodes. Relationships between them are edges in Neo4j.
+
+type Organisation {
+  id: ID!
+  name: String!
+  type: OrgType!
+  industry: String
+  createdAt: DateTime!
+
+  # Graph relationships — these become Neo4j traversal queries
+  people: [Person!]!         # [:EMPLOYS] ->
+  systems: [System!]!        # [:USES] ->
+  contracts: [Contract!]!    # [:HAS_CONTRACT] ->
+  subsidiaries: [Organisation!]!  # [:SUBSIDIARY_OF] <-
+  parent: Organisation       # [:SUBSIDIARY_OF] ->
+}
+
+type Person {
+  id: ID!
+  firstName: String!
+  lastName: String!
+  email: String!
+  role: String
+  createdAt: DateTime!
+
+  # Graph relationships
+  organisation: Organisation   # [:EMPLOYED_BY] ->
+  manages: [Person!]!          # [:MANAGES] ->
+  managedBy: Person            # [:MANAGES] <-
+  accessibleSystems: [System!]! # [:HAS_ACCESS_TO] ->
+}
+
+type System {
+  id: ID!
+  name: String!
+  type: SystemType!
+  endpoint: String
+  authMethod: AuthMethod!
+  status: SystemStatus!
+  createdAt: DateTime!
+
+  # Graph relationships
+  owner: Organisation          # [:OWNED_BY] ->
+  connectedSystems: [System!]! # [:CONNECTS_TO] ->
+  dataFlows: [DataFlow!]!      # [:PRODUCES] ->
+}
+
+type Contract {
+  id: ID!
+  reference: String!
+  value: Float
+  startDate: DateTime!
+  endDate: DateTime
+  status: ContractStatus!
+
+  # Graph relationships
+  parties: [Organisation!]!    # [:PARTY_TO] ->
+  relatedSystems: [System!]!   # [:GOVERNS] ->
+}
+
+type DataFlow {
+  id: ID!
+  name: String!
+  sourceSystem: System!        # [:FLOWS_FROM] ->
+  targetSystem: System!        # [:FLOWS_TO] ->
+  recordsPerHour: Int
+  lastRun: DateTime
+  status: PipelineStatus!
+  transformations: [String!]!  # list of applied transforms
+}
+
+# ── Pipeline Types ─────────────────────────────────────────────────────────────
+type PipelineJob {
+  id: ID!
+  name: String!
+  status: PipelineStatus!
+  progress: Float!           # 0.0 - 1.0
+  recordsProcessed: Int!
+  recordsFailed: Int!
+  startedAt: DateTime
+  completedAt: DateTime
+  error: String
+}
+
+# ── Analytics Types ───────────────────────────────────────────────────────────
+type GraphStats {
+  totalNodes: Int!
+  totalRelationships: Int!
+  nodesByType: JSON!
+  mostConnectedEntity: GraphNode
+}
+
+type GraphNode {
+  id: ID!
+  label: String!
+  type: String!
+  connectionCount: Int!
+}
+
+# ── Enums ─────────────────────────────────────────────────────────────────────
+enum OrgType { ENTERPRISE SMB PARTNER SUBSIDIARY }
+enum SystemType { CRM ERP ANALYTICS SUPPORT CUSTOM LEGACY }
+enum AuthMethod { JWT OAUTH2 API_KEY BASIC NONE }
+enum SystemStatus { ACTIVE INACTIVE DEGRADED MAINTENANCE }
+enum ContractStatus { ACTIVE EXPIRED PENDING TERMINATED }
+enum PipelineStatus { RUNNING COMPLETED FAILED QUEUED PAUSED }
+
+# ── Queries ───────────────────────────────────────────────────────────────────
+type Query {
+  # Entity queries
+  organisation(id: ID!): Organisation
+  organisations(type: OrgType, limit: Int = 20, offset: Int = 0): [Organisation!]!
+
+  person(id: ID!): Person
+  people(organisationId: ID, limit: Int = 20): [Person!]!
+
+  system(id: ID!): System
+  systems(type: SystemType, status: SystemStatus): [System!]!
+
+  # Graph traversal queries — these shine with Neo4j
+  # "Find all systems reachable from this organisation within N hops"
+  connectedSystems(organisationId: ID!, maxHops: Int = 3): [System!]!
+
+  # "Find the shortest path between two organisations"
+  shortestPath(fromId: ID!, toId: ID!): [GraphNode!]!
+
+  # Pipeline queries
+  pipelineJob(id: ID!): PipelineJob
+  pipelineJobs(status: PipelineStatus): [PipelineJob!]!
+
+  # Analytics
+  graphStats: GraphStats!
+  dataFlows(sourceSystemId: ID): [DataFlow!]!
+}
+
+# ── Mutations ─────────────────────────────────────────────────────────────────
+type Mutation {
+  # Entity mutations
+  createOrganisation(input: CreateOrganisationInput!): Organisation!
+  linkOrganisations(parentId: ID!, childId: ID!): Organisation!
+
+  createPerson(input: CreatePersonInput!): Person!
+  assignPersonToOrg(personId: ID!, orgId: ID!, role: String): Person!
+
+  registerSystem(input: RegisterSystemInput!): System!
+  connectSystems(sourceId: ID!, targetId: ID!, flowName: String!): DataFlow!
+
+  # Pipeline mutations
+  triggerIngestion(systemId: ID!, config: JSON): PipelineJob!
+  pausePipeline(jobId: ID!): PipelineJob!
+  resumePipeline(jobId: ID!): PipelineJob!
+}
+
+# ── Subscriptions ─────────────────────────────────────────────────────────────
+# Real-time pipeline status updates — mirrors Glu's service dashboard
+type Subscription {
+  pipelineJobUpdated(jobId: ID!): PipelineJob!
+  newDataFlow(organisationId: ID!): DataFlow!
+}
+
+# ── Input Types ───────────────────────────────────────────────────────────────
+input CreateOrganisationInput {
+  name: String!
+  type: OrgType!
+  industry: String
+}
+
+input CreatePersonInput {
+  firstName: String!
+  lastName: String!
+  email: String!
+  role: String
+}
+
+input RegisterSystemInput {
+  name: String!
+  type: SystemType!
+  endpoint: String
+  authMethod: AuthMethod!
+}
